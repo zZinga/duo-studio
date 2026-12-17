@@ -118,6 +118,18 @@ const el = { stage:$('stage'), photo:$('photo'), slotA:$('slotA'), slotB:$('slot
 const S = { ready:false, mode:'pending', shoots:[], picked:null, fresh:false, busy:false, busyText:'', uid:null, bg:'gray', lastDone:new Set(), seenFirst:false };
 let db = null, downloads = null;
 const local = { docs:new Map(), imgs:new Map() };
+const P2P = !window.claude?.use;   // 로그인 없는 주소: 폰끼리 직접 연결해 사진을 주고받는다
+function saveLocal(){
+  if (!P2P) return;
+  try {
+    const ids = [...local.docs].sort((x,y) => y[1].created - x[1].created).slice(0, 6).map(e => e[0]);
+    localStorage.setItem('duo-local', JSON.stringify({ docs:ids.map(i => [i, local.docs.get(i)]), imgs:[...local.imgs].filter(([k]) => ids.includes(k.slice(0, -1))) }));
+  } catch {}
+}
+function loadLocal(){
+  try { const j = JSON.parse(localStorage.getItem('duo-local') || 'null');
+    if (j){ for (const [k, v] of j.docs) local.docs.set(k, v); for (const [k, v] of j.imgs) local.imgs.set(k, v); } } catch {}
+}
 
 function showNote(t){ el.note.textContent = t || ''; el.note.hidden = !t; }
 const rid = () => Math.random().toString(36).slice(2,10);
@@ -142,16 +154,16 @@ const store = {
   },
   async patch(id, part){
     if (db) await db.doc('shoots/'+id).update(part);
-    else { local.docs.set(id, { ...local.docs.get(id), ...part }); syncLocal(); }
+    else { local.docs.set(id, { ...local.docs.get(id), ...part }); syncLocal(); if (P2P && id === net.room) sendSync(); }
   },
   async remove(id){
     if (db){ await db.doc('shoots/'+id).delete(); await db.doc(`shoots/${id}/seats/a`).delete(); await db.doc(`shoots/${id}/seats/b`).delete(); }
-    else { local.docs.delete(id); syncLocal(); }
+    else { local.docs.delete(id); local.imgs.delete(id+'a'); local.imgs.delete(id+'b'); if (id === net.room){ closeRoom(); history.replaceState(null, '', location.pathname); } syncLocal(); }
   }
 };
 function syncLocal(){
   S.shoots = [...local.docs].map(([id,d]) => ({ id, ...d })).sort((x,y) => y.created - x.created);
-  onData();
+  saveLocal(); onData();
 }
 function onData(){
   for (const s of S.shoots) if (s.a && s.b && S.seenFirst && !S.lastDone.has(s.id) && current()?.id === s.id) S.reveal = s.id;
@@ -162,7 +174,19 @@ function onData(){
 
 async function boot(){
   const C = window.claude;
-  if (!C?.use){ S.mode = 'local'; S.ready = true; el.conn.textContent = '이 기기에서만'; syncLocal(); return; }
+  if (!C?.use){
+    S.mode = 'p2p'; S.ready = true; el.conn.textContent = '혼자 보는 중'; loadLocal();
+    const h = location.hash.slice(1);
+    if (/^[a-z0-9]{6,12}$/.test(h)){
+      const d = local.docs.get(h);
+      if (d?.a?.uid === S.uid) openRoom(h, true); else { S.joining = !d; S.picked = h; openRoom(h, false); }
+    } else {
+      const mine = [...local.docs].filter(([, d]) => !(d.a && d.b) && d.a?.uid === S.uid).sort((x,y) => y[1].created - x[1].created)[0];
+      if (mine){ history.replaceState(null, '', '#' + mine[0]); openRoom(mine[0], true); }
+    }
+    addEventListener('hashchange', () => { if (location.hash.slice(1) !== (net.room || '')) location.reload(); });
+    syncLocal(); return;
+  }
   const slow = setTimeout(() => { if (!S.ready) showNote('연결이 늦어지고 있어요. 잠시만 기다려 주세요.'); }, 10000);
   C.use('downloads').then(d => { downloads = d; render(); }).catch(() => {});
   const [d, user] = await Promise.all([C.use('db').catch(() => null), C.use('user').catch(() => null)]);
@@ -180,6 +204,64 @@ async function boot(){
     S.shoots = snap.docs.map(x => ({ id:x.id, ...x.data() })).filter(s => s.a || s.b);
     onData();
   }, () => { clearTimeout(t); S.ready = true; showNote('사진 목록을 불러오지 못했어요. 페이지를 다시 열어 주세요.'); render(); });
+}
+
+/* ---------- 폰끼리 직접 연결 (로그인 없는 주소에서만) ---------- */
+const net = { peer:null, conns:new Set(), room:null, host:false, timer:null, lib:null };
+const hostId = id => 'duostudio-' + id + '-a';
+function loadPeer(){ return net.lib ??= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js'; s.onload = ok; s.onerror = () => { net.lib = null; no(); }; document.head.append(s); }); }
+function setConn(){ if (P2P) el.conn.textContent = net.conns.size ? '상대와 연결됨' : net.room ? '상대 연결 대기' : '혼자 보는 중'; }
+function closeRoom(){ clearInterval(net.timer); try { net.peer?.destroy(); } catch {} net.peer = null; net.conns.clear(); net.room = null; setConn(); }
+async function openRoom(id, host){
+  if (!P2P) return;
+  if (net.room === id && net.host === host && net.peer && !net.peer.destroyed) return;
+  closeRoom(); net.room = id; net.host = host; setConn();
+  try { await loadPeer(); } catch { showNote('연결 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 페이지를 다시 열어 주세요.'); return; }
+  if (net.room !== id) return;
+  const peer = net.peer = host ? new Peer(hostId(id)) : new Peer();
+  peer.on('open', () => { if (!host) dial(); });
+  peer.on('connection', wire);
+  peer.on('disconnected', () => { try { if (!peer.destroyed) peer.reconnect(); } catch {} });
+  peer.on('error', () => {});
+  if (!host){
+    const t0 = Date.now();
+    net.timer = setInterval(() => {
+      if (net.conns.size || net.peer !== peer) return;
+      if (peer.open) dial();
+      if (S.joining && Date.now() - t0 > 12000) showNote('아직 상대와 연결되지 않았어요. 상대가 이 페이지를 켜 두고 있어야 합니다. 켜지면 자동으로 이어져요.');
+    }, 6000);
+  }
+}
+function dial(){ try { wire(net.peer.connect(hostId(net.room), { reliable:true })); } catch {} }
+function wire(c){
+  if (!c) return;
+  c.on('open', () => { net.conns.add(c); setConn(); sendSync(c); });
+  c.on('data', onSync);
+  const off = () => { net.conns.delete(c); setConn(); }; c.on('close', off); c.on('error', off);
+}
+function sendSync(one){
+  const id = net.room, meta = id && local.docs.get(id); if (!meta) return;
+  const msg = { t:'sync', id, meta, imgs:{ a:local.imgs.get(id+'a') || null, b:local.imgs.get(id+'b') || null } };
+  for (const c of one ? [one] : net.conns) if (c.open) try { c.send(msg); } catch {}
+}
+function onSync(m){
+  if (!m || m.t !== 'sync' || m.id !== net.room || !m.meta || typeof m.meta !== 'object') return;
+  const has = local.docs.has(m.id), cur = local.docs.get(m.id) || { created:+m.meta.created || Date.now(), bg:'gray', bgAt:0, a:null, b:null };
+  const next = { ...cur }; let changed = false;
+  for (const s of ['a','b']){
+    const im = m.imgs?.[s], me = m.meta[s];
+    if (me && im && okUrl(im.rgb) && okUrl(im.mask) && (!cur[s] || +me.at > cur[s].at)){
+      next[s] = { uid:String(me.uid), w:+me.w, h:+me.h, at:+me.at }; local.imgs.set(m.id+s, { rgb:im.rgb, mask:im.mask }); changed = true;
+    }
+  }
+  if (m.meta.bg in BGS && (!has || (+m.meta.bgAt || 0) > (cur.bgAt || 0)) && m.meta.bg !== next.bg){ next.bg = m.meta.bg; next.bgAt = +m.meta.bgAt || 0; changed = true; }
+  if (!changed) return;
+  local.docs.set(m.id, next); S.joining = false; S.picked = m.id; S.fresh = false; showNote(''); syncLocal();
+}
+async function shareLink(id){
+  const url = location.origin + location.pathname + '#' + id;
+  try { if (navigator.share){ await navigator.share({ title:'둘이 한 컷', text:'여기서 사진 한 장 찍어 줘', url }); return; } } catch (e){ if (e?.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); showNote('링크를 복사했어요. 상대에게 보내 주세요.'); } catch { showNote('이 주소를 상대에게 보내 주세요: ' + url); }
 }
 
 /* ---------- 사람만 오려내기 ---------- */
@@ -356,6 +438,11 @@ function render(){
   const lib = fn => button('앨범에서 고르기', 'link', () => pick(el.lib, fn), off);
   if (S.busy){ el.title.textContent = S.busyText; el.sub.textContent = '처음 한 번은 준비에 시간이 조금 더 걸려요.'; }
   else if (!S.ready){ el.title.textContent = '불러오는 중'; el.sub.textContent = '저장된 사진을 확인하고 있어요.'; }
+  else if (S.joining && !cur){
+    el.title.textContent = '상대방 사진을 불러오는 중';
+    el.sub.textContent = '상대가 이 페이지를 켜 두고 있으면 바로 이어집니다.';
+    el.linkRow.append(button('처음으로', 'link', () => { location.hash = ''; }));
+  }
   else if (!cur){
     el.title.textContent = '둘이 따로 찍고, 한 컷으로';
     el.sub.textContent = '내가 먼저 찍으면 상대가 찍을 때까지 기다렸다가 스튜디오 배경에 나란히 합쳐 드려요.';
@@ -364,7 +451,10 @@ function render(){
     if (S.shoots.length) el.linkRow.append(button('돌아가기', 'link', () => { S.fresh = false; render(); }));
   } else if (mine){
     el.title.textContent = '상대방을 기다리고 있습니다';
-    el.sub.textContent = S.mode === 'shared' ? '상대가 이 페이지를 열어 촬영하면 바로 한 컷으로 합쳐져요.' : '지금은 이 기기에서만 됩니다. 상대 자리를 직접 찍어 합성을 확인해 보세요.';
+    el.sub.textContent = S.mode === 'shared' ? '상대가 이 페이지를 열어 촬영하면 바로 한 컷으로 합쳐져요.'
+      : S.mode === 'p2p' ? '이 화면을 켜 둔 채로 링크를 보내 주세요. 상대가 찍으면 바로 한 컷으로 합쳐져요.'
+      : '지금은 이 기기에서만 됩니다. 상대 자리를 직접 찍어 합성을 확인해 보세요.';
+    if (S.mode === 'p2p') el.mainRow.append(button('상대에게 링크 보내기', 'btn primary', () => shareLink(cur.id)));
     el.mainRow.append(button('다시 찍기', 'btn', () => pick(el.cam, f => fill(cur, seat, f)), off));
     el.linkRow.append(button('상대 자리도 내가 찍기', 'link', () => pick(el.cam, f => fill(cur, empty, f)), off),
       button('상대 자리 앨범에서', 'link', () => pick(el.lib, f => fill(cur, empty, f)), off),
@@ -401,7 +491,9 @@ async function run(file, fn){
 async function startNew(im){
   const at = Date.now();
   const id = await store.create({ created:at, bg:S.bg, a:{ uid:S.uid, w:im.w, h:im.h, at }, b:null }, im);
-  S.fresh = false; S.picked = id; if (!db) render();
+  S.fresh = false; S.picked = id;
+  if (P2P){ location.hash = id; openRoom(id, true); }
+  if (!db) render();
 }
 async function fill(shoot, seat, im){
   await store.putImg(shoot.id, seat, im);
@@ -424,14 +516,14 @@ for (const [key, [hex, name]] of Object.entries(BGS)){
     const cur = current();
     if (!cur){ S.bg = key; render(); return; }
     if (cur.bg === key) return;
-    try { await store.patch(cur.id, { bg:key }); } catch { showNote('배경지를 바꾸지 못했어요.'); }
+    try { await store.patch(cur.id, { bg:key, bgAt:Date.now() }); } catch { showNote('배경지를 바꾸지 못했어요.'); }
   });
   b.dataset.bg = key; b.style.background = hex; b.setAttribute('aria-label', name + ' 배경지'); el.sw.append(b);
 }
 
 render();
 boot();
-if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__duo = { S, store, run, startNew, fill, current, cutout, segmenter };
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__duo = { S, store, run, startNew, fill, current, cutout, segmenter, net };
 </script>
 </body>
 </html>
