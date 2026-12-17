@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>둘이 한 컷</title>
+<meta name="claude:search" content="두 사람이 각자 휴대폰으로 따로 사진을 찍으면 배경을 스튜디오 배경지로 바꾸고 한 장으로 합쳐 주는 모바일 사진 부스. 먼저 찍은 사람은 상대방을 기다리는 화면을 보고, 상대가 찍으면 나란히 선 완성 컷이 나타난다. 세로 3:4 사진 틀, 배경지 색 고르기, 지난 컷 앨범이 있다. 커플 포토부스, 원격 투샷, 따로 찍는 인생네컷.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root{
+  /* 레이아웃: 휴대폰 한 열. 위에서부터 사진 틀(3:4) → 상태 한 줄 → 버튼 → 배경지 → 지난 컷 */
+  --paper:#eef0f3; --card:#ffffff; --ink:#16181d; --muted:#667080; --line:#d6dae1; --shutter:#df3a40; --on-shutter:#ffffff;
+  --font-body:"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  --font-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--paper:#131519;--card:#1c1f25;--ink:#f0f1f4;--muted:#99a1ae;--line:#2c3039;--shutter:#f04a50;--on-shutter:#ffffff;color-scheme:dark}
+}
+:root[data-theme="dark"]{--paper:#131519;--card:#1c1f25;--ink:#f0f1f4;--muted:#99a1ae;--line:#2c3039;--shutter:#f04a50;--on-shutter:#ffffff;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font-family:var(--font-body);font-size:16px;line-height:1.5;-webkit-text-size-adjust:100%}
+main{max-width:460px;margin:0 auto;padding:14px 16px 40px;display:flex;flex-direction:column;gap:16px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mark{font-weight:800;font-size:18px;letter-spacing:-.02em;display:flex;align-items:center;gap:8px}
+.mark i{width:10px;height:10px;border-radius:50%;background:var(--shutter);display:block}
+.conn{font-family:var(--font-mono);font-size:11px;color:var(--muted)}
+.stage{position:relative;aspect-ratio:3/4;border-radius:18px;overflow:hidden;background:#c9ccd1;box-shadow:0 10px 30px rgba(0,0,0,.16)}
+.stage img{display:block;width:100%;height:100%;object-fit:cover}
+.stage.reveal img{animation:reveal .7s ease-out}
+@keyframes reveal{from{filter:brightness(2.4) saturate(.6)}to{filter:none}}
+.slot{position:absolute;top:34%;width:38%;display:flex;flex-direction:column;align-items:center;gap:8px;color:#fff;font-size:13px;font-weight:600;text-shadow:0 1px 6px rgba(0,0,0,.45);pointer-events:none}
+.slot[hidden]{display:none}
+.slot.a{left:12%}.slot.b{left:50%}
+.dots{display:flex;gap:6px}
+.dots b{width:8px;height:8px;border-radius:50%;background:#fff;animation:blink 1.2s infinite both}
+.dots b:nth-child(2){animation-delay:.2s}.dots b:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.busy{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(10,12,16,.45);color:#fff;font-weight:600}
+.busy[hidden]{display:none}
+.busy span{width:34px;height:34px;border-radius:50%;border:3px solid rgba(255,255,255,.3);border-top-color:#fff;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.status h1{margin:0;font-size:22px;line-height:1.3;font-weight:800;letter-spacing:-.02em;text-wrap:balance}
+.status p{margin:4px 0 0;color:var(--muted);font-size:14px}
+.actions{display:flex;flex-direction:column;gap:10px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row>*{flex:1 1 140px}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:3px solid var(--shutter);outline-offset:2px}
+.btn{min-height:52px;padding:12px 18px;border-radius:14px;font-weight:700;font-size:16px;background:var(--card);border:1px solid var(--line)}
+.btn.primary{background:var(--shutter);color:var(--on-shutter);border-color:transparent;font-size:17px}
+.btn:disabled{opacity:.5;cursor:default}
+.link{color:var(--muted);font-size:14px;text-decoration:underline;text-underline-offset:3px;padding:8px 4px;min-height:40px}
+.links{display:flex;gap:14px;flex-wrap:wrap;justify-content:center}
+.label{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.02em;margin:0 0 8px}
+.swatches{display:flex;gap:10px}
+.sw{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);position:relative}
+.sw[aria-pressed="true"]::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--ink)}
+.album{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.album button{aspect-ratio:3/4;border-radius:10px;overflow:hidden;background:var(--line);padding:0}
+.album button[aria-current="true"]{outline:2px solid var(--ink);outline-offset:2px}
+.album img{display:block;width:100%;height:100%;object-fit:cover}
+.note{font-size:13px;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.note[hidden],section[hidden]{display:none}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="mark"><i></i>둘이 한 컷</div>
+    <div class="conn" id="conn">연결 중</div>
+  </header>
+
+  <div class="stage" id="stage">
+    <img id="photo" alt="스튜디오 배경의 사진 틀">
+    <div class="slot a" id="slotA" hidden><div class="dots"><b></b><b></b><b></b></div><span>기다리는 중</span></div>
+    <div class="slot b" id="slotB" hidden><div class="dots"><b></b><b></b><b></b></div><span>기다리는 중</span></div>
+    <div class="busy" id="busy" hidden><span></span></div>
+  </div>
+
+  <div class="status" aria-live="polite">
+    <h1 id="title">둘이 따로 찍고, 한 컷으로</h1>
+    <p id="sub">내가 먼저 찍으면 상대가 찍을 때까지 기다렸다가 스튜디오 배경에 나란히 합쳐 드려요.</p>
+  </div>
+
+  <div class="note" id="note" hidden></div>
+
+  <div class="actions">
+    <div class="row" id="mainRow"></div>
+    <div class="links" id="linkRow"></div>
+  </div>
+
+  <section>
+    <p class="label">배경지</p>
+    <div class="swatches" id="swatches"></div>
+  </section>
+
+  <section id="albumSec" hidden>
+    <p class="label">지난 컷</p>
+    <div class="album" id="album"></div>
+  </section>
+
+  <input class="vh" type="file" id="camInput" accept="image/*" capture="user" tabindex="-1" aria-hidden="true">
+  <input class="vh" type="file" id="libInput" accept="image/*" tabindex="-1" aria-hidden="true">
+</main>
+
+<script type="module">
+const W = 1080, H = 1440;
+const BGS = { gray:['#c9ccd1','회색'], sand:['#d8ccbb','모래색'], sky:['#a9bdcf','하늘색'], rose:['#e2c2c5','분홍'], coal:['#3a3d45','먹색'] };
+const $ = id => document.getElementById(id);
+const el = { stage:$('stage'), photo:$('photo'), slotA:$('slotA'), slotB:$('slotB'), busy:$('busy'), title:$('title'), sub:$('sub'),
+  note:$('note'), mainRow:$('mainRow'), linkRow:$('linkRow'), sw:$('swatches'), album:$('album'), albumSec:$('albumSec'), conn:$('conn'),
+  cam:$('camInput'), lib:$('libInput') };
+
+/* ---------- 상태 ---------- */
+const S = { ready:false, mode:'pending', shoots:[], picked:null, fresh:false, busy:false, busyText:'', uid:null, bg:'gray', lastDone:new Set(), seenFirst:false };
+let db = null, downloads = null;
+const local = { docs:new Map(), imgs:new Map() };
+
+function showNote(t){ el.note.textContent = t || ''; el.note.hidden = !t; }
+const rid = () => Math.random().toString(36).slice(2,10);
+try { S.uid = localStorage.getItem('duo-uid') || rid(); localStorage.setItem('duo-uid', S.uid); } catch { S.uid = rid(); }
+
+/* ---------- 저장소 (함께 쓰는 저장소 / 이 기기 안에서만) ---------- */
+const store = {
+  async putImg(id, seat, im){
+    if (db) await db.doc(`shoots/${id}/seats/${seat}`).set({ rgb:im.rgb, mask:im.mask });
+    else local.imgs.set(id+seat, { rgb:im.rgb, mask:im.mask });
+  },
+  async getImg(id, seat){
+    if (!db) return local.imgs.get(id+seat) || null;
+    const s = await db.doc(`shoots/${id}/seats/${seat}`).get();
+    return s.exists ? s.data() : null;
+  },
+  async create(meta, im){
+    const id = db ? db.collection('shoots').doc().id : rid();
+    await this.putImg(id, 'a', im);
+    if (db) await db.doc('shoots/'+id).set(meta); else { local.docs.set(id, meta); syncLocal(); }
+    return id;
+  },
+  async patch(id, part){
+    if (db) await db.doc('shoots/'+id).update(part);
+    else { local.docs.set(id, { ...local.docs.get(id), ...part }); syncLocal(); }
+  },
+  async remove(id){
+    if (db){ await db.doc('shoots/'+id).delete(); await db.doc(`shoots/${id}/seats/a`).delete(); await db.doc(`shoots/${id}/seats/b`).delete(); }
+    else { local.docs.delete(id); syncLocal(); }
+  }
+};
+function syncLocal(){
+  S.shoots = [...local.docs].map(([id,d]) => ({ id, ...d })).sort((x,y) => y.created - x.created);
+  onData();
+}
+function onData(){
+  for (const s of S.shoots) if (s.a && s.b && S.seenFirst && !S.lastDone.has(s.id) && current()?.id === s.id) S.reveal = s.id;
+  S.lastDone = new Set(S.shoots.filter(s => s.a && s.b).map(s => s.id));
+  S.seenFirst = true;
+  render();
+}
+
+async function boot(){
+  const C = window.claude;
+  if (!C?.use){ S.mode = 'local'; S.ready = true; el.conn.textContent = '이 기기에서만'; syncLocal(); return; }
+  const slow = setTimeout(() => { if (!S.ready) showNote('연결이 늦어지고 있어요. 잠시만 기다려 주세요.'); }, 10000);
+  C.use('downloads').then(d => { downloads = d; render(); }).catch(() => {});
+  const [d, user] = await Promise.all([C.use('db').catch(() => null), C.use('user').catch(() => null)]);
+  try { const id = await user?.id(); if (id) S.uid = id; } catch {}
+  clearTimeout(slow); showNote('');
+  if (!d){
+    S.mode = 'local'; S.ready = true; el.conn.textContent = '이 기기에서만';
+    showNote('지금 화면에서는 사진을 함께 쓰는 저장소에 연결되지 않았어요. 이 기기 안에서 혼자 해 보기만 됩니다.');
+    syncLocal(); return;
+  }
+  db = d; S.mode = 'shared'; el.conn.textContent = '함께 쓰는 중';
+  const t = setTimeout(() => { if (!S.ready) showNote('사진 목록을 아직 불러오지 못했어요. 연결되면 바로 보여 드릴게요.'); }, 10000);
+  db.collection('shoots').orderBy('created','desc').limit(24).onSnapshot(snap => {
+    if (!snap.metadata.fromCache){ clearTimeout(t); if (!S.ready) showNote(''); S.ready = true; }
+    S.shoots = snap.docs.map(x => ({ id:x.id, ...x.data() })).filter(s => s.a || s.b);
+    onData();
+  }, () => { clearTimeout(t); S.ready = true; showNote('사진 목록을 불러오지 못했어요. 페이지를 다시 열어 주세요.'); render(); });
+}
+
+/* ---------- 사람만 오려내기 ---------- */
+let segP = null;
+function segmenter(){
+  return segP ??= (async () => {
+    const { FilesetResolver, ImageSegmenter } = await import('./vendor/vision_bundle.js');
+    const fileset = await FilesetResolver.forVisionTasks(new URL('vendor/wasm', document.baseURI).href);
+    const r = await fetch(new URL('models/selfie_multiclass.json', document.baseURI));
+    if (!r.ok) throw new Error('model');
+    const bin = atob((await r.json()).b64), buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    const make = delegate => ImageSegmenter.createFromOptions(fileset, { baseOptions:{ modelAssetBuffer:buf.slice(), delegate }, runningMode:'IMAGE', outputCategoryMask:false, outputConfidenceMasks:true });
+    try { return await make('GPU'); } catch { return await make('CPU'); }
+  })().catch(e => { segP = null; throw e; });
+}
+async function loadBitmap(file){
+  try { return await createImageBitmap(file, { imageOrientation:'from-image' }); }
+  catch {
+    const url = URL.createObjectURL(file);
+    try { return await loadImg(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 5000); }
+  }
+}
+function loadImg(src){ return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('image')); i.src = src; }); }
+function canvas(w, h){ const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
+
+async function cutout(file){
+  const bmp = await loadBitmap(file);
+  const bw = bmp.width || bmp.naturalWidth, bh = bmp.height || bmp.naturalHeight;
+  const k = Math.min(1, 1280 / Math.max(bw, bh));
+  const src = canvas(bw*k, bh*k); src.getContext('2d').drawImage(bmp, 0, 0, src.width, src.height);
+  const seg = await segmenter();
+  const res = seg.segment(src);
+  const m = res.confidenceMasks[0], mw = m.width, mh = m.height, f = m.getAsFloat32Array();
+  const mc = canvas(mw, mh), mx = mc.getContext('2d'), id = mx.createImageData(mw, mh);
+  let x0 = mw, y0 = mh, x1 = -1, y1 = -1, area = 0;
+  for (let i = 0; i < f.length; i++){
+    let a = (1 - f[i] - 0.3) / 0.4; a = a < 0 ? 0 : a > 1 ? 1 : a; a = a*a*(3 - 2*a);
+    const v = a*255 | 0; id.data[i*4] = id.data[i*4+1] = id.data[i*4+2] = v; id.data[i*4+3] = 255;
+    if (a > 0.5){ area++; const x = i % mw, y = i / mw | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  mx.putImageData(id, 0, 0);
+  try { res.close?.(); } catch {}
+  if (area < mw*mh*0.03) throw new Error('noperson');
+  const sx = src.width/mw, sy = src.height/mh, pad = Math.round(src.width*0.012);
+  const cx0 = Math.max(0, Math.floor(x0*sx) - pad), cy0 = Math.max(0, Math.floor(y0*sy) - pad);
+  const cx1 = Math.min(src.width, Math.ceil((x1+1)*sx) + pad), cy1 = Math.min(src.height, Math.ceil((y1+1)*sy) + pad);
+  const cw = cx1 - cx0, ch = cy1 - cy0, s = Math.min(1, 900/ch, 900/cw);
+  const rgb = canvas(cw*s, ch*s), mask = canvas(cw*s, ch*s);
+  rgb.getContext('2d').drawImage(src, cx0, cy0, cw, ch, 0, 0, rgb.width, rgb.height);
+  const k2 = mask.getContext('2d'); k2.imageSmoothingQuality = 'high';
+  k2.drawImage(mc, cx0/sx, cy0/sy, cw/sx, ch/sy, 0, 0, mask.width, mask.height);
+  let q = 0.86, r, mk;
+  do { r = rgb.toDataURL('image/jpeg', q); mk = mask.toDataURL('image/jpeg', Math.min(0.8, q)); q -= 0.12; } while (r.length + mk.length > 220000 && q > 0.3);
+  return { rgb:r, mask:mk, w:rgb.width, h:rgb.height };
+}
+const okUrl = u => typeof u === 'string' && u.startsWith('data:image/jpeg;base64,');
+async function rebuild(im){
+  if (!im || !okUrl(im.rgb) || !okUrl(im.mask)) return null;
+  const [a, b] = await Promise.all([loadImg(im.rgb), loadImg(im.mask)]);
+  const c = canvas(a.naturalWidth, a.naturalHeight), x = c.getContext('2d', { willReadFrequently:true });
+  x.drawImage(b, 0, 0, c.width, c.height); const md = x.getImageData(0, 0, c.width, c.height).data;
+  x.drawImage(a, 0, 0); const d = x.getImageData(0, 0, c.width, c.height);
+  for (let i = 0; i < md.length; i += 4) d.data[i+3] = md[i];
+  x.putImageData(d, 0, 0); return c;
+}
+const cuts = new Map();
+function getCut(shoot, seat){
+  const meta = shoot[seat]; if (!meta) return Promise.resolve(null);
+  const key = shoot.id + seat + meta.at;
+  if (!cuts.has(key)) cuts.set(key, store.getImg(shoot.id, seat).then(rebuild).catch(() => { cuts.delete(key); return null; }));
+  return cuts.get(key);
+}
+
+/* ---------- 스튜디오 배경과 합성 ---------- */
+function shade(hex, t){ const n = parseInt(hex.slice(1), 16), to = t < 0 ? 0 : 255, p = Math.abs(t);
+  return 'rgb(' + [n>>16, n>>8&255, n&255].map(c => Math.round(c + (to - c)*p)).join(',') + ')'; }
+let grain = null;
+function drawStudio(x, w, h, key){
+  const base = (BGS[key] || BGS.gray)[0], floorY = h*0.84;
+  let g = x.createLinearGradient(0, 0, 0, floorY); g.addColorStop(0, shade(base, -0.10)); g.addColorStop(1, shade(base, 0.04));
+  x.fillStyle = g; x.fillRect(0, 0, w, floorY + 1);
+  g = x.createLinearGradient(0, floorY, 0, h); g.addColorStop(0, shade(base, 0.04)); g.addColorStop(0.25, shade(base, 0.12)); g.addColorStop(1, shade(base, 0.02));
+  x.fillStyle = g; x.fillRect(0, floorY, w, h - floorY);
+  g = x.createRadialGradient(w*0.5, h*0.36, 0, w*0.5, h*0.36, h*0.62); g.addColorStop(0, 'rgba(255,255,255,.34)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+}
+function finish(x, w, h){
+  const g = x.createRadialGradient(w*0.5, h*0.45, h*0.35, w*0.5, h*0.5, h*0.85); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.30)');
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+  if (!grain){ grain = canvas(160, 160); const gx = grain.getContext('2d'), d = gx.createImageData(160, 160);
+    for (let i = 0; i < d.data.length; i += 4){ const v = Math.random()*255 | 0; d.data[i] = d.data[i+1] = d.data[i+2] = v; d.data[i+3] = 14; } gx.putImageData(d, 0, 0); }
+  x.fillStyle = x.createPattern(grain, 'repeat'); x.fillRect(0, 0, w, h);
+}
+function drawPerson(x, cut, cx, w, h){
+  let s = 0.78*h/cut.height; if (cut.width*s > 0.62*w) s = 0.62*w/cut.width;
+  const pw = cut.width*s, ph = cut.height*s, px = cx - pw/2, py = h - ph;
+  x.save(); x.shadowColor = 'rgba(0,0,0,.30)'; x.shadowBlur = w*0.06; x.shadowOffsetX = w*3 + w*0.03; x.shadowOffsetY = h*0.008;
+  x.drawImage(cut, px - w*3, py, pw, ph); x.restore();
+  x.drawImage(cut, px, py, pw, ph);
+}
+function drawGhost(x, cx, w, h){
+  const r = w*0.105, hy = h*0.40;
+  x.save(); x.lineWidth = w*0.006; x.setLineDash([w*0.02, w*0.016]); x.strokeStyle = 'rgba(255,255,255,.75)'; x.fillStyle = 'rgba(255,255,255,.10)';
+  x.beginPath(); x.ellipse(cx, hy, r, r*1.18, 0, 0, Math.PI*2); x.fill(); x.stroke();
+  x.beginPath(); x.moveTo(cx - w*0.21, h + 10); x.bezierCurveTo(cx - w*0.21, h*0.60, cx - w*0.09, h*0.585, cx, h*0.585);
+  x.bezierCurveTo(cx + w*0.09, h*0.585, cx + w*0.21, h*0.60, cx + w*0.21, h + 10); x.fill(); x.stroke(); x.restore();
+}
+async function compose(shoot, bg, w = W, h = H){
+  const c = canvas(w, h), x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+  drawStudio(x, w, h, bg);
+  const [a, b] = shoot ? await Promise.all([getCut(shoot, 'a'), getCut(shoot, 'b')]) : [null, null];
+  if (a) drawPerson(x, a, w*0.315, w, h); else drawGhost(x, w*0.31, w, h);
+  if (b) drawPerson(x, b, w*0.685, w, h); else drawGhost(x, w*0.69, w, h);
+  finish(x, w, h);
+  if (shoot?.a && shoot?.b && typeof shoot.created === 'number'){
+    const d = new Date(shoot.created), p = n => String(n).padStart(2, '0');
+    x.font = `600 ${Math.round(w*0.026)}px ui-monospace,Menlo,Consolas,monospace`; x.textAlign = 'right'; x.fillStyle = 'rgba(255,255,255,.82)';
+    x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 6;
+    x.fillText(`${d.getFullYear()}.${p(d.getMonth()+1)}.${p(d.getDate())}`, w - w*0.04, h - h*0.028);
+  }
+  return c;
+}
+const toBlob = (c, q = 0.92) => new Promise(ok => c.toBlob(ok, 'image/jpeg', q));
+
+/* ---------- 화면 ---------- */
+const done = s => !!(s && s.a && s.b);
+function current(){
+  if (S.fresh) return null;
+  if (S.picked){ const p = S.shoots.find(s => s.id === S.picked); if (p) return p; }
+  return S.shoots.find(s => !done(s)) || S.shoots[0] || null;
+}
+function button(text, cls, fn, disabled){ const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; b.disabled = !!disabled; b.onclick = fn; return b; }
+
+let drawToken = 0, stageBlob = null, stageUrl = null, stageKey = '';
+async function paintStage(shoot, bg){
+  const key = [shoot?.id, shoot?.a?.at, shoot?.b?.at, bg].join('|');
+  if (key === stageKey) return; stageKey = key;
+  const t = ++drawToken, c = await compose(shoot, bg), blob = await toBlob(c);
+  if (t !== drawToken || !blob) return;
+  stageBlob = blob; const old = stageUrl; stageUrl = URL.createObjectURL(blob); el.photo.src = stageUrl;
+  if (old) setTimeout(() => URL.revokeObjectURL(old), 3000);
+  if (shoot && S.reveal === shoot.id && done(shoot)){ S.reveal = null; el.stage.classList.remove('reveal'); void el.stage.offsetWidth; el.stage.classList.add('reveal'); }
+}
+const thumbs = new Map();
+function paintAlbum(cur){
+  const list = S.shoots.filter(done).slice(0, 12);
+  el.albumSec.hidden = list.length < 1;
+  const want = new Set();
+  for (const s of list){
+    const key = [s.id, s.a.at, s.b.at, s.bg].join('|'); want.add(s.id);
+    let b = el.album.querySelector(`[data-id="${CSS.escape(s.id)}"]`);
+    if (!b){ b = document.createElement('button'); b.type = 'button'; b.dataset.id = s.id; b.append(new Image());
+      b.onclick = () => { S.picked = s.id; S.fresh = false; render(); window.scrollTo({ top:0, behavior:'smooth' }); }; }
+    if (el.album.children[list.indexOf(s)] !== b) el.album.insertBefore(b, el.album.children[list.indexOf(s)] || null);
+    const d = new Date(s.created); b.firstChild.alt = `${d.getMonth()+1}월 ${d.getDate()}일 컷`;
+    b.setAttribute('aria-current', String(cur?.id === s.id));
+    if (b.dataset.key !== key){ b.dataset.key = key;
+      compose(s, s.bg, 360, 480).then(c => toBlob(c, 0.8)).then(bl => { if (bl && b.dataset.key === key){ const o = thumbs.get(s.id); const u = URL.createObjectURL(bl); thumbs.set(s.id, u); b.firstChild.src = u; if (o) URL.revokeObjectURL(o); } }); }
+  }
+  for (const b of [...el.album.children]) if (!want.has(b.dataset.id)) b.remove();
+}
+
+function render(){
+  const cur = current(), bg = cur ? (cur.bg in BGS ? cur.bg : 'gray') : S.bg;
+  paintStage(cur, bg);
+  for (const b of el.sw.children) b.setAttribute('aria-pressed', String(b.dataset.bg === bg));
+  const waiting = cur && !done(cur), seat = waiting ? (cur.a ? 'a' : 'b') : null, empty = seat === 'a' ? 'b' : 'a';
+  const mine = waiting && cur[seat].uid === S.uid;
+  el.slotA.hidden = !(waiting && empty === 'a') || S.busy; el.slotB.hidden = !(waiting && empty === 'b') || S.busy;
+  el.busy.hidden = !S.busy;
+  el.mainRow.replaceChildren(); el.linkRow.replaceChildren();
+  const off = S.busy || !S.ready;
+  const lib = fn => button('앨범에서 고르기', 'link', () => pick(el.lib, fn), off);
+  if (S.busy){ el.title.textContent = S.busyText; el.sub.textContent = '처음 한 번은 준비에 시간이 조금 더 걸려요.'; }
+  else if (!S.ready){ el.title.textContent = '불러오는 중'; el.sub.textContent = '저장된 사진을 확인하고 있어요.'; }
+  else if (!cur){
+    el.title.textContent = '둘이 따로 찍고, 한 컷으로';
+    el.sub.textContent = '내가 먼저 찍으면 상대가 찍을 때까지 기다렸다가 스튜디오 배경에 나란히 합쳐 드려요.';
+    el.mainRow.append(button('촬영하기', 'btn primary', () => pick(el.cam, startNew), off));
+    el.linkRow.append(lib(startNew));
+    if (S.shoots.length) el.linkRow.append(button('돌아가기', 'link', () => { S.fresh = false; render(); }));
+  } else if (mine){
+    el.title.textContent = '상대방을 기다리고 있습니다';
+    el.sub.textContent = S.mode === 'shared' ? '상대가 이 페이지를 열어 촬영하면 바로 한 컷으로 합쳐져요.' : '지금은 이 기기에서만 됩니다. 상대 자리를 직접 찍어 합성을 확인해 보세요.';
+    el.mainRow.append(button('다시 찍기', 'btn', () => pick(el.cam, f => fill(cur, seat, f)), off));
+    el.linkRow.append(button('상대 자리도 내가 찍기', 'link', () => pick(el.cam, f => fill(cur, empty, f)), off),
+      button('상대 자리 앨범에서', 'link', () => pick(el.lib, f => fill(cur, empty, f)), off),
+      button('촬영 취소', 'link', () => cancel(cur), off));
+  } else if (waiting){
+    el.title.textContent = '상대방이 먼저 찍고 기다리고 있어요';
+    el.sub.textContent = '내 사진을 찍으면 옆자리에 합쳐집니다.';
+    el.mainRow.append(button('내 차례 촬영하기', 'btn primary', () => pick(el.cam, f => fill(cur, empty, f)), off));
+    el.linkRow.append(lib(f => fill(cur, empty, f)));
+  } else {
+    const d = new Date(cur.created);
+    el.title.textContent = '한 컷 완성';
+    el.sub.textContent = `${d.getFullYear()}년 ${d.getMonth()+1}월 ${d.getDate()}일에 찍은 컷` + (downloads ? '' : ' · 사진을 길게 누르면 저장할 수 있어요.');
+    if (downloads) el.mainRow.append(button('사진 저장', 'btn', save));
+    el.mainRow.append(button('새로 촬영하기', 'btn primary', () => { S.fresh = true; S.picked = null; render(); }));
+  }
+  paintAlbum(cur);
+}
+
+/* ---------- 동작 ---------- */
+let onPick = null;
+function pick(input, fn){ onPick = fn; input.value = ''; input.click(); }
+for (const i of [el.cam, el.lib]) i.addEventListener('change', () => { const f = i.files?.[0]; if (f && onPick) run(f, onPick); });
+async function run(file, fn){
+  S.busy = true; S.busyText = '배경을 스튜디오로 바꾸는 중'; showNote(''); render();
+  try { const im = await cutout(file); S.busyText = '사진을 올리는 중'; render(); await fn(im); }
+  catch (e){
+    showNote(e?.message === 'noperson' ? '사진에서 사람을 찾지 못했어요. 얼굴과 어깨가 보이게 다시 찍어 주세요.'
+      : e?.code ? '사진을 저장하지 못했어요. 이 페이지에 쓸 수 있는 권한(편집자)이 있는지 확인해 주세요.'
+      : '사진을 처리하지 못했어요. 다른 사진으로 다시 해 보세요.');
+  }
+  S.busy = false; render();
+}
+async function startNew(im){
+  const at = Date.now();
+  const id = await store.create({ created:at, bg:S.bg, a:{ uid:S.uid, w:im.w, h:im.h, at }, b:null }, im);
+  S.fresh = false; S.picked = id; if (!db) render();
+}
+async function fill(shoot, seat, im){
+  await store.putImg(shoot.id, seat, im);
+  S.reveal = shoot.id; S.picked = shoot.id;
+  await store.patch(shoot.id, { [seat]:{ uid:S.uid, w:im.w, h:im.h, at:Date.now() } });
+}
+async function cancel(shoot){
+  S.busy = true; S.busyText = '촬영을 취소하는 중'; render();
+  try { await store.remove(shoot.id); S.picked = null; } catch { showNote('취소하지 못했어요. 잠시 뒤 다시 해 주세요.'); }
+  S.busy = false; render();
+}
+async function save(){
+  if (!stageBlob || !downloads) return;
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  try { await downloads.save({ filename:`duo-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}.jpg`, data:stageBlob }); }
+  catch (e){ if (e?.code !== 'declined') showNote('저장하지 못했어요. 사진을 길게 눌러 저장해 보세요.'); }
+}
+for (const [key, [hex, name]] of Object.entries(BGS)){
+  const b = button('', 'sw', async () => {
+    const cur = current();
+    if (!cur){ S.bg = key; render(); return; }
+    if (cur.bg === key) return;
+    try { await store.patch(cur.id, { bg:key }); } catch { showNote('배경지를 바꾸지 못했어요.'); }
+  });
+  b.dataset.bg = key; b.style.background = hex; b.setAttribute('aria-label', name + ' 배경지'); el.sw.append(b);
+}
+
+render();
+boot();
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__duo = { S, store, run, startNew, fill, current, cutout, segmenter };
+</script>
+</body>
+</html>
