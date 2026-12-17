@@ -132,7 +132,7 @@ function loadLocal(){
 }
 
 function showNote(t){ el.note.textContent = t || ''; el.note.hidden = !t; }
-const rid = () => Math.random().toString(36).slice(2,10);
+const rid = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => (b % 36).toString(36)).join('');
 try { S.uid = localStorage.getItem('duo-uid') || rid(); localStorage.setItem('duo-uid', S.uid); } catch { S.uid = rid(); }
 
 /* ---------- 저장소 (함께 쓰는 저장소 / 이 기기 안에서만) ---------- */
@@ -154,11 +154,11 @@ const store = {
   },
   async patch(id, part){
     if (db) await db.doc('shoots/'+id).update(part);
-    else { local.docs.set(id, { ...local.docs.get(id), ...part }); syncLocal(); if (P2P && id === net.room) sendSync(); }
+    else { local.docs.set(id, { ...local.docs.get(id), ...part }); syncLocal(); if (P2P && id === net.room) pushRoom(Object.keys(part).filter(k => k === 'a' || k === 'b' || k === 'bg')); }
   },
   async remove(id){
     if (db){ await db.doc('shoots/'+id).delete(); await db.doc(`shoots/${id}/seats/a`).delete(); await db.doc(`shoots/${id}/seats/b`).delete(); }
-    else { local.docs.delete(id); local.imgs.delete(id+'a'); local.imgs.delete(id+'b'); if (id === net.room){ closeRoom(); history.replaceState(null, '', location.pathname); } syncLocal(); }
+    else { local.docs.delete(id); local.imgs.delete(id+'a'); local.imgs.delete(id+'b'); if (id === net.room){ clearRoom(); closeRoom(); history.replaceState(null, '', location.pathname); } syncLocal(); }
   }
 };
 function syncLocal(){
@@ -177,12 +177,9 @@ async function boot(){
   if (!C?.use){
     S.mode = 'p2p'; S.ready = true; el.conn.textContent = '혼자 보는 중'; loadLocal();
     const h = location.hash.slice(1);
-    if (/^[a-z0-9]{6,12}$/.test(h)){
-      const d = local.docs.get(h);
-      if (d?.a?.uid === S.uid) openRoom(h, true); else { S.joining = !d; S.picked = h; openRoom(h, false); }
-    } else {
+    if (/^[a-z0-9]{6,24}$/.test(h)){ S.joining = !local.docs.has(h); S.picked = h; openRoom(h); } else {
       const mine = [...local.docs].filter(([, d]) => !(d.a && d.b) && d.a?.uid === S.uid).sort((x,y) => y[1].created - x[1].created)[0];
-      if (mine){ history.replaceState(null, '', '#' + mine[0]); openRoom(mine[0], true); }
+      if (mine){ history.replaceState(null, '', '#' + mine[0]); openRoom(mine[0]); }
     }
     addEventListener('hashchange', () => { if (location.hash.slice(1) !== (net.room || '')) location.reload(); });
     syncLocal(); return;
@@ -206,57 +203,66 @@ async function boot(){
   }, () => { clearTimeout(t); S.ready = true; showNote('사진 목록을 불러오지 못했어요. 페이지를 다시 열어 주세요.'); render(); });
 }
 
-/* ---------- 폰끼리 직접 연결 (로그인 없는 주소에서만) ---------- */
-const net = { peer:null, conns:new Set(), room:null, host:false, timer:null, lib:null };
-const hostId = id => 'duostudio-' + id + '-a';
-function loadPeer(){ return net.lib ??= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js'; s.onload = ok; s.onerror = () => { net.lib = null; no(); }; document.head.append(s); }); }
-function setConn(){ if (P2P) el.conn.textContent = net.conns.size ? '상대와 연결됨' : net.room ? '상대 연결 대기' : '혼자 보는 중'; }
-function closeRoom(){ clearInterval(net.timer); try { net.peer?.destroy(); } catch {} net.peer = null; net.conns.clear(); net.room = null; setConn(); }
-async function openRoom(id, host){
-  if (!P2P) return;
-  if (net.room === id && net.host === host && net.peer && !net.peer.destroyed) return;
-  closeRoom(); net.room = id; net.host = host; setConn();
-  try { await loadPeer(); } catch { showNote('연결 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 페이지를 다시 열어 주세요.'); return; }
+/* ---------- 다른 폰과 주고받기 (로그인 없는 주소에서만): 암호화한 사진을 중계 서버에 맡겨 둔다 ---------- */
+const net = { room:null, clients:[], lib:null, topic:null, key:null };
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+function loadMqtt(){ return net.lib ??= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js'; s.onload = ok; s.onerror = () => { net.lib = null; no(); }; document.head.append(s); }); }
+const enc = new TextEncoder(), dec = new TextDecoder();
+const sha = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)));
+function setConn(){ if (P2P) el.conn.textContent = !net.room ? '혼자 보는 중' : net.clients.some(c => c.connected) ? '연결됨' : '연결 중'; }
+function closeRoom(){ for (const c of net.clients) try { c.end(); } catch {} net.clients = []; net.room = null; net.key = null; setConn(); }
+async function openRoom(id){
+  if (!P2P || net.room === id) return;
+  closeRoom(); net.room = id; setConn();
+  let topic, key;
+  try {
+    await loadMqtt();
+    topic = 'duostudio/v1/' + [...(await sha('duo-topic:' + id)).slice(0, 12)].map(b => b.toString(16).padStart(2, '0')).join('');
+    key = await crypto.subtle.importKey('raw', await sha('duo-key:' + id), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  } catch { showNote('연결 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 페이지를 다시 열어 주세요.'); return; }
   if (net.room !== id) return;
-  const peer = net.peer = host ? new Peer(hostId(id)) : new Peer();
-  peer.on('open', () => { if (!host) dial(); });
-  peer.on('connection', wire);
-  peer.on('disconnected', () => { try { if (!peer.destroyed) peer.reconnect(); } catch {} });
-  peer.on('error', () => {});
-  if (!host){
-    const t0 = Date.now();
-    net.timer = setInterval(() => {
-      if (net.conns.size || net.peer !== peer) return;
-      if (peer.open) dial();
-      if (S.joining && Date.now() - t0 > 12000) showNote('아직 상대와 연결되지 않았어요. 상대가 이 페이지를 켜 두고 있어야 합니다. 켜지면 자동으로 이어져요.');
-    }, 6000);
+  net.topic = topic; net.key = key;
+  net.clients = BROKERS.map(url => {
+    const c = mqtt.connect(url, { clean:true, reconnectPeriod:3000, connectTimeout:10000, keepalive:30 });
+    c.on('connect', () => { setConn(); c.subscribe(topic + '/+', { qos:1 }); pushRoom(['a', 'b', 'bg'], c); });
+    c.on('close', setConn); c.on('error', () => {});
+    c.on('message', (tp, payload) => { if (net.room === id) onMsg(id, tp.slice(topic.length + 1), payload); });
+    return c;
+  });
+  setTimeout(() => { if (net.room === id && S.joining) showNote('상대 사진을 아직 받지 못했어요. 링크가 맞는지, 인터넷이 연결돼 있는지 확인해 주세요. 받으면 자동으로 보여 드려요.'); }, 12000);
+}
+async function seal(obj){
+  const iv = crypto.getRandomValues(new Uint8Array(12)), ct = new Uint8Array(await crypto.subtle.encrypt({ name:'AES-GCM', iv }, net.key, enc.encode(JSON.stringify(obj))));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return out;
+}
+async function unseal(buf, key){ const u = new Uint8Array(buf); return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name:'AES-GCM', iv:u.slice(0, 12) }, key, u.slice(12)))); }
+async function pushRoom(parts, one){
+  const id = net.room, d = id && local.docs.get(id); if (!d || !net.key) return;
+  for (const p of parts){
+    let obj = null;
+    if (p === 'bg'){ if (d.bgAt) obj = { bg:d.bg, bgAt:d.bgAt }; }
+    else if (d[p] && d[p].uid === S.uid){ const im = local.imgs.get(id + p); if (im) obj = { created:d.created, bg:d.bg, bgAt:d.bgAt || 0, meta:d[p], im }; }
+    if (!obj) continue;
+    const body = await seal(obj); if (net.room !== id) return;
+    for (const c of one ? [one] : net.clients) if (c.connected) try { c.publish(net.topic + '/' + p, body, { qos:1, retain:true }); } catch {}
   }
 }
-function dial(){ try { wire(net.peer.connect(hostId(net.room), { reliable:true })); } catch {} }
-function wire(c){
-  if (!c) return;
-  c.on('open', () => { net.conns.add(c); setConn(); sendSync(c); });
-  c.on('data', onSync);
-  const off = () => { net.conns.delete(c); setConn(); }; c.on('close', off); c.on('error', off);
-}
-function sendSync(one){
-  const id = net.room, meta = id && local.docs.get(id); if (!meta) return;
-  const msg = { t:'sync', id, meta, imgs:{ a:local.imgs.get(id+'a') || null, b:local.imgs.get(id+'b') || null } };
-  for (const c of one ? [one] : net.conns) if (c.open) try { c.send(msg); } catch {}
-}
-function onSync(m){
-  if (!m || m.t !== 'sync' || m.id !== net.room || !m.meta || typeof m.meta !== 'object') return;
-  const has = local.docs.has(m.id), cur = local.docs.get(m.id) || { created:+m.meta.created || Date.now(), bg:'gray', bgAt:0, a:null, b:null };
+function clearRoom(){ for (const c of net.clients) for (const p of ['a', 'b', 'bg']) if (c.connected) try { c.publish(net.topic + '/' + p, '', { qos:1, retain:true }); } catch {} }
+async function onMsg(id, part, payload){
+  if (!payload?.length || !net.key) return;
+  let m; try { m = await unseal(payload, net.key); } catch { return; }
+  if (net.room !== id || !m || typeof m !== 'object') return;
+  const has = local.docs.has(id), cur = local.docs.get(id) || { created:+m.created || Date.now(), bg:'gray', bgAt:0, a:null, b:null };
   const next = { ...cur }; let changed = false;
-  for (const s of ['a','b']){
-    const im = m.imgs?.[s], me = m.meta[s];
-    if (me && im && okUrl(im.rgb) && okUrl(im.mask) && (!cur[s] || +me.at > cur[s].at)){
-      next[s] = { uid:String(me.uid), w:+me.w, h:+me.h, at:+me.at }; local.imgs.set(m.id+s, { rgb:im.rgb, mask:im.mask }); changed = true;
+  if (part === 'a' || part === 'b'){
+    const me = m.meta, im = m.im;
+    if (me && im && okUrl(im.rgb) && okUrl(im.mask) && (!cur[part] || +me.at > cur[part].at)){
+      next[part] = { uid:String(me.uid), w:+me.w, h:+me.h, at:+me.at }; local.imgs.set(id + part, { rgb:im.rgb, mask:im.mask }); changed = true;
     }
   }
-  if (m.meta.bg in BGS && (!has || (+m.meta.bgAt || 0) > (cur.bgAt || 0)) && m.meta.bg !== next.bg){ next.bg = m.meta.bg; next.bgAt = +m.meta.bgAt || 0; changed = true; }
+  if (m.bg in BGS && m.bg !== next.bg && ((!has && changed) || (+m.bgAt || 0) > (cur.bgAt || 0))){ next.bg = m.bg; next.bgAt = +m.bgAt || 0; changed = changed || has; }
   if (!changed) return;
-  local.docs.set(m.id, next); S.joining = false; S.picked = m.id; S.fresh = false; showNote(''); syncLocal();
+  local.docs.set(id, next); S.joining = false; S.picked = id; S.fresh = false; showNote(''); syncLocal();
 }
 async function shareLink(id){
   const url = location.origin + location.pathname + '#' + id;
@@ -440,7 +446,7 @@ function render(){
   else if (!S.ready){ el.title.textContent = '불러오는 중'; el.sub.textContent = '저장된 사진을 확인하고 있어요.'; }
   else if (S.joining && !cur){
     el.title.textContent = '상대방 사진을 불러오는 중';
-    el.sub.textContent = '상대가 이 페이지를 켜 두고 있으면 바로 이어집니다.';
+    el.sub.textContent = '링크로 받은 사진을 가져오고 있어요.';
     el.linkRow.append(button('처음으로', 'link', () => { location.hash = ''; }));
   }
   else if (!cur){
@@ -452,7 +458,7 @@ function render(){
   } else if (mine){
     el.title.textContent = '상대방을 기다리고 있습니다';
     el.sub.textContent = S.mode === 'shared' ? '상대가 이 페이지를 열어 촬영하면 바로 한 컷으로 합쳐져요.'
-      : S.mode === 'p2p' ? '이 화면을 켜 둔 채로 링크를 보내 주세요. 상대가 찍으면 바로 한 컷으로 합쳐져요.'
+      : S.mode === 'p2p' ? '상대에게 링크를 보내 주세요. 상대가 찍으면 한 컷으로 합쳐져요. 화면을 꺼 두었다가 다시 열어도 됩니다.'
       : '지금은 이 기기에서만 됩니다. 상대 자리를 직접 찍어 합성을 확인해 보세요.';
     if (S.mode === 'p2p') el.mainRow.append(button('상대에게 링크 보내기', 'btn primary', () => shareLink(cur.id)));
     el.mainRow.append(button('다시 찍기', 'btn', () => pick(el.cam, f => fill(cur, seat, f)), off));
@@ -492,7 +498,7 @@ async function startNew(im){
   const at = Date.now();
   const id = await store.create({ created:at, bg:S.bg, a:{ uid:S.uid, w:im.w, h:im.h, at }, b:null }, im);
   S.fresh = false; S.picked = id;
-  if (P2P){ location.hash = id; openRoom(id, true); }
+  if (P2P){ location.hash = id; openRoom(id); }
   if (!db) render();
 }
 async function fill(shoot, seat, im){
